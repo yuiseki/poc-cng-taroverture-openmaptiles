@@ -75,6 +75,43 @@ curl http://taroverture-openmaptiles.yuiseki.com/health
 
 素のイメージ名は docker.io 扱いになり、`registries-skipping-tag-resolving` (docker.io) で digest 解決がスキップされる。
 
+### pi クラスタ (Raspberry Pi k3s, private registry 経由)
+
+pi5-w-1 の k3s は aarch64 の複数ノードで、containerd はノードごとに独立している。
+`ctr import` だとスケジュール先のノードにイメージが無い事故が起きるので、
+クラスタ内の private registry (`192.168.0.90:5000`) に push する。
+
+pi5-w-1 上で:
+
+```sh
+git clone --depth 1 https://github.com/yuiseki/poc-cng-taroverture-openmaptiles.git ~/src/poc-cng-taroverture-openmaptiles
+cd ~/src/poc-cng-taroverture-openmaptiles
+docker build -t taroverture-openmaptiles:0.1.1 .
+docker tag taroverture-openmaptiles:0.1.1 192.168.0.90:5000/taroverture-openmaptiles:0.1.1
+docker push 192.168.0.90:5000/taroverture-openmaptiles:0.1.1
+kubectl apply -f k8s/pi/ksvc.yaml
+curl https://taroverture-openmaptiles.yuiseki.dev/health
+```
+
+ホスト名は pi5 の Caddy にある `*.yuiseki.dev` ワイルドカードが Kourier へ流すので、
+apply しただけで生える。Caddyfile の変更は不要。
+
+ビューワーは Caddy の静的配信に置き、別オリジンのタイルサーバを叩かせる:
+
+```sh
+scp docs/index.html pi5-w-1.local:/tmp/taroverture-index.html
+ssh pi5-w-1.local 'mkdir -p /opt/niroku/data/poc-cng-taroverture-openmaptiles \
+  && cp /tmp/taroverture-index.html /opt/niroku/data/poc-cng-taroverture-openmaptiles/index.html'
+# https://yuiseki.dev/poc-cng-taroverture-openmaptiles/
+```
+
+`docs/index.html` は origin ごとに API の向き先を切り替える (`API_BY_ORIGIN`)。
+`?api=<url>` を付ければ任意のタイルサーバに向けられるので、pi と z を見比べられる。
+サーバ側は `cors { origin: true }` なのでクロスオリジンで叩ける。
+
+計測 (東京駅 z14, omt): pi4-r-3 でコールド 3.1s / キャッシュ後 0.12s。
+出力バイト数は z クラスタと一致 (244365 B)。
+
 ### 共通の設計判断
 
 初回リクエストは PMTiles の header/directory fetch が走るため、`scale-down-delay: 60s` でウォーム済み pod (ディレクトリキャッシュ・タイル LRU) をしばらく残す。

@@ -295,7 +295,19 @@
       };
     }
 
-    const base = location.origin;
+    // ビューワーはタイルサーバ本体と同居する場合と、静的ホストに切り出して
+    // 別オリジンのタイルサーバを叩く場合がある。後者は Caddy の静的配信
+    // (https://yuiseki.dev/poc-cng-taroverture-openmaptiles/) から
+    // pi k3s 上の Knative Service を参照するデプロイ。
+    // ?api= で明示指定でき、指定が無ければ origin ごとの既定にフォールバックする。
+    const API_BY_ORIGIN = {
+      "https://yuiseki.dev": "https://taroverture-openmaptiles.yuiseki.dev",
+      "https://www.yuiseki.dev": "https://taroverture-openmaptiles.yuiseki.dev",
+    };
+    const base =
+      new URLSearchParams(location.search).get("api")?.replace(/\/$/, "") ??
+      API_BY_ORIGIN[location.origin] ??
+      location.origin;
     const map = new maplibregl.Map({
       container: "map",
       style: `${base}/styles/osm-bright`,

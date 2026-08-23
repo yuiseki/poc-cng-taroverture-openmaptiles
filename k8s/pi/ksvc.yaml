@@ -1,0 +1,50 @@
+# pi クラスタ (pi5-w-1 の k3s, aarch64 複数ノード) 用。
+# イメージは pi5-w-1 上で build して、クラスタ内の private registry へ push する。
+# ノードごとに containerd が独立しているので ctr import ではなく registry 経由にする:
+#   ssh pi5-w-1.local
+#   cd ~/src/poc-cng-taroverture-openmaptiles && docker build -t taroverture-openmaptiles:0.1.1 .
+#   docker tag taroverture-openmaptiles:0.1.1 192.168.0.90:5000/taroverture-openmaptiles:0.1.1
+#   docker push 192.168.0.90:5000/taroverture-openmaptiles:0.1.1
+#   kubectl apply -f k8s/pi/ksvc.yaml
+#
+# ホスト名は Caddy の *.yuiseki.dev ワイルドカードが Kourier へ流すので、
+# apply しただけで https://taroverture-openmaptiles.yuiseki.dev が生える。
+# ビューワーは pi5 の Caddy 静的配信に置く (README 参照)。
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: taroverture-openmaptiles
+  namespace: knative-pool
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/min-scale: "0"
+        autoscaling.knative.dev/max-scale: "2"
+        autoscaling.knative.dev/target: "5"
+        # 初回リクエストは PMTiles の header/directory fetch で数秒かかるため、
+        # ウォーム済み pod (ディレクトリキャッシュ・タイル LRU 保持) を残す。
+        # Pi は x86 より遅いぶんコールドスタートが重いので z より長めにする。
+        autoscaling.knative.dev/scale-down-delay: "300s"
+    spec:
+      # Pi 4 の 1 コアではタイル 1 枚のデコードと再エンコードで飽和するので、
+      # z クラスタ (10) より低い同時実行にして待ち行列で捌く
+      containerConcurrency: 4
+      # Pi は変換が遅く、レンジ取得も AP 越しなので z より長めに取る
+      timeoutSeconds: 300
+      containers:
+        - image: 192.168.0.90:5000/taroverture-openmaptiles:0.1.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "2"
+              memory: "1Gi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
